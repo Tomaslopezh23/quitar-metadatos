@@ -1,0 +1,13 @@
+{
+  "name": "quitar-metadatos-ia",
+  "version": "1.0.0",
+  "description": "Quita los metadatos de IA (C2PA, IPTC) y los datos ocultos (EXIF, GPS, autor) de fotos, videos y documentos, en el navegador y sin recomprimir. El motor de koptiva.com/quitar-ia.",
+  "main": "nucleo.js",
+  "files": ["nucleo.js", "trabajador.js", "LICENSE", "README.md"],
+  "keywords": ["c2pa", "content-credentials", "iptc", "exif", "gps", "metadata", "metadata-removal", "privacy", "instagram", "ai-label", "docx", "pdf", "mp4"],
+  "homepage": "https://koptiva.com/quitar-ia",
+  "license": "MIT",
+  "author": "Koptiva (https://koptiva.com)",
+  "scripts": { "ejemplo": "node ejemplo.mjs" },
+  "optionalDependencies": { "jszip": "^3.10.1", "pdf-lib": "^1.17.1" }
+}
