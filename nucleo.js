@@ -1,7 +1,10 @@
 /* Quitar metadatos de IA — motor de Koptiva (https://koptiva.com/quitar-ia). Licencia MIT.
    Quita C2PA, IPTC, XMP, EXIF/GPS y propiedades de autor de fotos, videos y documentos, sin recomprimir.
    Corre igual en el navegador y en Node. Todo se procesa en memoria: el archivo nunca sale del equipo.
-   Uso: await Limpiador.limpiar(bytes, nombre, {JSZip, PDFLib}) → {datos, nombre, tipo, hallazgos, ia, aviso} */
+   Uso: await Limpiador.limpiar(bytes, nombre, {JSZip, PDFLib}) → {datos, nombre, tipo, hallazgos, ia, aviso, codigos}
+   Códigos estables: además de los textos en español (hallazgos, ia, el mensaje de un error), el resultado trae
+   codigos = { hallazgos: [{codigo, ...valores}], ia: [codigo] } en el mismo orden, y cada error trae err.codigo.
+   Los códigos no cambian nunca: con ellos se puede decir lo mismo en cualquier idioma. */
 (function (root) {
   'use strict';
 
@@ -15,28 +18,33 @@
   const w32be = (v) => new Uint8Array([(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]);
   const w32le = (v) => new Uint8Array([v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]);
   const bytes = (s) => { const r = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) r[i] = s.charCodeAt(i) & 255; return r; };
+  /** mt8 · Un error con su código estable (el texto en español queda igual). */
+  const fallo = (codigo, texto) => Object.assign(new Error(texto), { codigo });
 
   // Señales de IA conocidas: lo que buscamos dentro de lo que se va a borrar, para explicarle a la persona.
   const SENALES = [
-    [/compositeWithTrainedAlgorithmicMedia/i, 'Marca IPTC "editado con IA"'],
-    [/(?<!compositeWith)trainedAlgorithmicMedia/i, 'Marca IPTC "generado con IA"'],
-    [/(?<![a-z])algorithmicMedia/i, 'Marca IPTC de contenido algorítmico'],
-    [/c2pa/i, 'Credenciales de contenido (C2PA)'],
-    [/Firefly|Generative Fill|Generative Expand|generativeFill/i, 'Adobe Firefly / Relleno generativo'],
-    [/Clean ?Up/i, 'Apple "Clean Up"'],
-    [/Edited with Google AI|Made with Google AI|Magic Editor|Magic Eraser/i, 'Google Fotos (edición con IA)'],
-    [/Galaxy AI|Generative Edit|Samsung.{0,20}AI/i, 'Samsung Galaxy AI'],
-    [/Meta AI|Imagined with AI/i, 'Meta AI'],
-    [/OpenAI|ChatGPT|DALL.?E|Sora/i, 'OpenAI (ChatGPT / DALL·E / Sora)'],
-    [/Gemini|Imagen|SynthID/i, 'Google Gemini / Imagen'],
-    [/Midjourney/i, 'Midjourney'],
-    [/Stable Diffusion|ComfyUI|Automatic1111|Negative prompt|"sampler/i, 'Stable Diffusion / ComfyUI (parámetros y prompt)'],
-    [/Copilot|Microsoft Designer|Bing Image Creator/i, 'Microsoft Copilot / Designer'],
-    [/Canva/i, 'Canva'],
-    [/Made (with|w\/) AI|AI[- ]generated|Generated (with|by) AI|Created (with|by) AI|Edited with AI|Hecho con IA|Creado con IA/i, 'Etiqueta "hecho con IA"'],
-    [/python-docx|python-pptx|openpyxl|xlsxwriter|reportlab|Un-named|Steve Canny/i, 'Documento hecho con código (típico de ChatGPT o Claude)'],
-    [/Leonardo\.?ai|Ideogram|Runway|Kling|Pika|Flux|Black Forest Labs|Nano Banana/i, 'Generador de IA (Leonardo, Ideogram, Runway, Flux…)']
+    [/compositeWithTrainedAlgorithmicMedia/i, 'Marca IPTC "editado con IA"', 'iptc_ia_editado'],
+    [/(?<!compositeWith)trainedAlgorithmicMedia/i, 'Marca IPTC "generado con IA"', 'iptc_ia_generado'],
+    [/(?<![a-z])algorithmicMedia/i, 'Marca IPTC de contenido algorítmico', 'iptc_algoritmico'],
+    [/c2pa/i, 'Credenciales de contenido (C2PA)', 'c2pa'],
+    [/Firefly|Generative Fill|Generative Expand|generativeFill/i, 'Adobe Firefly / Relleno generativo', 'firefly'],
+    [/Clean ?Up/i, 'Apple "Clean Up"', 'apple_clean_up'],
+    [/Edited with Google AI|Made with Google AI|Magic Editor|Magic Eraser/i, 'Google Fotos (edición con IA)', 'google_fotos'],
+    [/Galaxy AI|Generative Edit|Samsung.{0,20}AI/i, 'Samsung Galaxy AI', 'galaxy_ai'],
+    [/Meta AI|Imagined with AI/i, 'Meta AI', 'meta_ai'],
+    [/OpenAI|ChatGPT|DALL.?E|Sora/i, 'OpenAI (ChatGPT / DALL·E / Sora)', 'openai'],
+    [/Gemini|Imagen|SynthID/i, 'Google Gemini / Imagen', 'gemini'],
+    [/Midjourney/i, 'Midjourney', 'midjourney'],
+    [/Stable Diffusion|ComfyUI|Automatic1111|Negative prompt|"sampler/i, 'Stable Diffusion / ComfyUI (parámetros y prompt)', 'stable_diffusion'],
+    [/Copilot|Microsoft Designer|Bing Image Creator/i, 'Microsoft Copilot / Designer', 'copilot'],
+    [/Canva/i, 'Canva', 'canva'],
+    [/Made (with|w\/) AI|AI[- ]generated|Generated (with|by) AI|Created (with|by) AI|Edited with AI|Hecho con IA|Creado con IA/i, 'Etiqueta "hecho con IA"', 'etiqueta_ia'],
+    [/python-docx|python-pptx|openpyxl|xlsxwriter|reportlab|Un-named|Steve Canny/i, 'Documento hecho con código (típico de ChatGPT o Claude)', 'python_docx'],
+    [/Leonardo\.?ai|Ideogram|Runway|Kling|Pika|Flux|Black Forest Labs|Nano Banana/i, 'Generador de IA (Leonardo, Ideogram, Runway, Flux…)', 'generador_ia']
   ];
+  /** mt8 · El código de cada marca de IA, por su nombre. */
+  const CODIGO_IA = new Map(SENALES.map(([, n, c]) => [n, c]));
+  const codigoIa = (n) => CODIGO_IA.get(n) || 'otra_ia';
   function buscarSenales(texto, ia) { for (const [re, nombre] of SENALES) if (re.test(texto) && !ia.includes(nombre)) ia.push(nombre); }
 
   // ---------- EXIF mínimo: solo conserva la orientación para que la foto no salga girada ----------
@@ -69,10 +77,10 @@
 
   // ---------- JPEG: se quitan los segmentos de metadatos sin tocar la imagen (no se recomprime) ----------
   function limpiarJPEG(b, r, opc) {
-    if (b[0] !== 0xFF || b[1] !== 0xD8) throw new Error('El JPEG está dañado');
+    if (b[0] !== 0xFF || b[1] !== 0xD8) throw fallo('danado', 'El JPEG está dañado');
     const guardados = []; let o = 2, orient = 1, fin = b.length;
     while (o < b.length) {
-      if (b[o] !== 0xFF) throw new Error('El JPEG está dañado');
+      if (b[o] !== 0xFF) throw fallo('danado', 'El JPEG está dañado');
       const m = b[o + 1];
       if (m === 0xFF) { o++; continue; }
       if (m === 0xD9) { fin = o + 2; break; }
@@ -188,7 +196,7 @@
         if (guardar) partes.push(b.subarray(o, fin));
         o = fin; continue;
       }
-      throw new Error('El GIF está dañado');
+      throw fallo('danado', 'El GIF está dañado');
     }
     return unir(partes);
   }
@@ -202,7 +210,7 @@
       let tam = be32(b, o), cab = 8; const tipo = asc(b, o + 4, 4);
       if (tam === 1) { tam = be32(b, o + 8) * 4294967296 + be32(b, o + 12); cab = 16; }
       else if (tam === 0) tam = fin - o;
-      if (tam < cab || o + tam > fin) throw new Error('El video está dañado');
+      if (tam < cab || o + tam > fin) throw fallo('danado', 'El video está dañado');
       lista.push({ o, tam, cab, tipo }); o += tam;
     }
     return lista;
@@ -230,7 +238,7 @@
       let tam = be32(h, 0), cab = 8; const tipo = asc(h, 4, 4);
       if (tam === 1) { tam = be32(h, 8) * 4294967296 + be32(h, 12); cab = 16; }
       else if (tam === 0) tam = fin - o;
-      if (tam < cab || o + tam > fin) throw new Error('El video está dañado');
+      if (tam < cab || o + tam > fin) throw fallo('danado', 'El video está dañado');
       lista.push({ o, tam, cab, tipo, cabeza: h }); o += tam;
     }
     return lista;
@@ -370,7 +378,7 @@
     let tipoMime = null;
     if (zip.file('[Content_Types].xml')) await limpiarOOXML(zip, r);
     else if (zip.file('mimetype')) { tipoMime = (await zip.file('mimetype').async('string')).trim(); if (/opendocument/.test(tipoMime)) await limpiarODF(zip, r); }
-    else throw new Error('Es un .zip normal: descomprímelo y limpia cada archivo por separado');
+    else throw fallo('zip', 'Es un .zip normal: descomprímelo y limpia cada archivo por separado');
     await limpiarImagenesZip(zip, r);
     const fecha = new Date(Date.UTC(1980, 0, 1, 12));
     for (const p of Object.keys(zip.files)) zip.files[p].date = fecha;
@@ -383,7 +391,7 @@
     const { PDFDocument, PDFName, PDFDict, PDFArray, PDFRawStream, PDFRef, PDFString, PDFHexString } = libs.PDFLib;
     let doc;
     try { doc = await PDFDocument.load(b, { updateMetadata: false }); }
-    catch (e) { if (/encrypt/i.test(String(e))) throw new Error('El PDF tiene contraseña: quítasela primero'); throw new Error('No se pudo leer el PDF'); }
+    catch (e) { if (/encrypt/i.test(String(e))) throw fallo('pdf_contrasena', 'El PDF tiene contraseña: quítasela primero'); throw fallo('pdf_ilegible', 'No se pudo leer el PDF'); }
     const ctx = doc.context, N = (k) => PDFName.of(k), texto = (v) => v instanceof PDFString || v instanceof PDFHexString ? v.decodeText() : '';
     // propiedades del documento
     const info = ctx.trailerInfo.Info && ctx.lookup(ctx.trailerInfo.Info);
@@ -474,19 +482,63 @@
       case 'rtf': { let s = new TextDecoder('latin1').decode(b); s = limpiarRTF(s, r); datos = bytes(s); break; }
       case 'texto': {
         const s = new TextDecoder('utf-8', { fatal: false }).decode(b);
-        if (/�/.test(s.slice(0, 4000)) && /[\x00-\x08]/.test(s.slice(0, 4000))) throw new Error('Este tipo de archivo todavía no es compatible');
+        if (/�/.test(s.slice(0, 4000)) && /[\x00-\x08]/.test(s.slice(0, 4000))) throw fallo('no_compatible', 'Este tipo de archivo todavía no es compatible');
         let t = s; const gen = /<meta[^>]+name=["']generator["'][^>]*>/gi;
         if (/\.html?$/i.test(nombre) && gen.test(t)) { buscarSenales((t.match(gen) || []).join(' '), r.ia); t = t.replace(gen, ''); r.hallazgos.push('Etiqueta "generator" del HTML'); }
         const x = limpiarTexto(t); if (x.n) r.hallazgos.push(x.n === 1 ? '1 carácter invisible' : x.n + ' caracteres invisibles');
         datos = new TextEncoder().encode(x.texto); break;
       }
-      case 'heif': throw Object.assign(new Error('HEIC'), { heif: true });
-      case 'tiff': throw new Error('Los TIFF todavía no son compatibles: guárdalo como JPG o PNG');
-      case 'office-viejo': throw new Error('Es un formato viejo de Office (.doc, .xls, .ppt): ábrelo y guárdalo como .docx, .xlsx o .pptx');
+      case 'heif': throw Object.assign(new Error('HEIC'), { heif: true, codigo: 'heif' });
+      case 'tiff': throw fallo('tiff', 'Los TIFF todavía no son compatibles: guárdalo como JPG o PNG');
+      case 'office-viejo': throw fallo('office_viejo', 'Es un formato viejo de Office (.doc, .xls, .ppt): ábrelo y guárdalo como .docx, .xlsx o .pptx');
     }
     r.hallazgos = [...new Set(r.hallazgos)];
-    return { datos, tipo, hallazgos: r.hallazgos, ia: r.ia, aviso: r.aviso, antes: b.length, despues: datos.length };
+    return { datos, tipo, hallazgos: r.hallazgos, ia: r.ia, aviso: r.aviso, antes: b.length, despues: datos.length, codigos: codigosDe(r) };
   }
+
+  // ---------- mt8 · Los códigos de los hallazgos ----------
+  // Cada texto de arriba tiene su código. Los que llevan datos del archivo (un autor, un programa, un número) los
+  // devuelven aparte, en el mismo objeto: { codigo: 'autor', autor: 'Ana', modificado: 'Juan' }.
+  const H_FIJOS = {
+    'EXIF (cámara, fechas, GPS, programa)': 'exif',
+    'XMP (historial de edición, IPTC)': 'xmp',
+    'Otros metadatos': 'otros_metadatos',
+    'Datos de varias imágenes (MPF)': 'mpf',
+    'Credenciales de contenido (C2PA / JUMBF)': 'c2pa',
+    'Credenciales de contenido (C2PA)': 'c2pa',
+    'IPTC / Photoshop': 'iptc',
+    'Comentario': 'comentario',
+    'Datos ocultos después de la imagen': 'datos_al_final',
+    'Datos técnicos del iPhone': 'iphone',
+    'Fecha en que se guardó': 'fecha_guardado',
+    'Datos del video (programa, GPS, fechas)': 'video',
+    'Datos internos del programa': 'programa_interno',
+    'Propiedades del documento (autor, empresa, fechas)': 'propiedades',
+    'Propiedades personalizadas (etiquetas, clasificación)': 'propiedades_personalizadas',
+    'Miniatura guardada': 'miniatura',
+    'Nombres en comentarios y cambios (quedan como "Autor")': 'nombres_comentarios',
+    'Nombres en comentarios (quedan como "Autor")': 'nombres_comentarios',
+    'Datos privados del programa y archivos asociados': 'datos_privados',
+    'Etiqueta "generator" del HTML': 'generator_html',
+  };
+  const comillas = (t) => [...String(t).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  function codigoHallazgo(h) {
+    if (H_FIJOS[h]) return { codigo: H_FIJOS[h] };
+    let m;
+    if ((m = /^Otros datos internos \((.*)\)$/.exec(h))) return { codigo: 'otros_internos', bloque: m[1] };
+    if ((m = /^Texto incrustado: (.*)$/.exec(h))) return { codigo: 'texto_incrustado', clave: m[1] };
+    if ((m = /^Metadatos de (1|\d+) im[aá]gen(?:es)? dentro del documento$/.exec(h))) return { codigo: 'imagenes_documento', n: Number(m[1]) };
+    if ((m = /^Metadatos de (1|\d+) im[aá]gen(?:es)? dentro del PDF$/.exec(h))) return { codigo: 'imagenes_pdf', n: Number(m[1]) };
+    if ((m = /^(1|\d+) caracter(?:es)? invisibles?$/.exec(h.replace('carácter', 'caracter')))) return { codigo: 'caracteres_invisibles', n: Number(m[1]) };
+    if ((m = /^XMP \(historial de edición\)(?: en (\d+) lugares)?$/.exec(h))) return { codigo: 'xmp_pdf', n: m[1] ? Number(m[1]) : 1 };
+    if (/^Programa/.test(h)) { const v = comillas(h); return { codigo: 'programa', ...(/^Programa "/.test(h) ? { programa: v.shift() } : {}), ...(/empresa "/.test(h) ? { empresa: v.shift() } : {}) }; }
+    if (/^Propiedades(: |, )/.test(h) && /fechas y estadísticas$/.test(h)) { const v = comillas(h); return { codigo: 'propiedades_odf', ...(/autor "/.test(h) ? { autor: v.shift() } : {}), ...(/programa "/.test(h) ? { programa: v.shift() } : {}) }; }
+    // (Office y PDF escriben igual «Propiedades: autor "…", fechas»: es lo mismo, va como «autor». Con programa, es del PDF.)
+    if ((/^Propiedades: /.test(h) && /programa "/.test(h)) || h === 'Propiedades, fechas') { const v = comillas(h); return { codigo: 'propiedades_pdf', ...(/autor "/.test(h) ? { autor: v.shift() } : {}), ...(/programa "/.test(h) ? { programa: v.shift() } : {}) }; }
+    if (/^Propiedades: /.test(h)) { const v = comillas(h); return { codigo: 'autor', ...(/autor "/.test(h) ? { autor: v.shift() } : {}), ...(/modificado por "/.test(h) ? { modificado: v.shift() } : {}) }; }
+    return { codigo: 'otro', texto: h };
+  }
+  const codigosDe = (r) => ({ hallazgos: r.hallazgos.map(codigoHallazgo), ia: r.ia.map(codigoIa) });
 
   // Revisa el archivo ya limpio: vuelve a buscar cualquier bloque que nombre una IA o credenciales C2PA.
   async function verificar(datos, nombre, libs) {
@@ -501,7 +553,7 @@
     if (cabeza.length >= 12 && detectar(cabeza) === 'video') {
       const r = { hallazgos: [], ia: [], aviso: '' };
       const blob = await limpiarVideo(archivo, r);
-      return { blob, tipo: 'video', hallazgos: r.hallazgos, ia: r.ia, antes: archivo.size, despues: blob.size };
+      return { blob, tipo: 'video', hallazgos: r.hallazgos, ia: r.ia, antes: archivo.size, despues: blob.size, codigos: codigosDe(r) };
     }
     const res = await limpiar(new Uint8Array(await archivo.arrayBuffer()), nombre, libs, opc);
     const blob = new Blob([res.datos]); delete res.datos;

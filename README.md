@@ -50,8 +50,9 @@ node ejemplo.mjs foto.jpg
 ```
 
 ### API
-- `limpiar(bytes, nombre, libs, opc)` → `{ datos, tipo, hallazgos, ia }`
-- `limpiarArchivo(file, nombre, libs, opc)` → `{ blob, tipo, hallazgos, ia, antes, despues }`
+- `limpiar(bytes, nombre, libs, opc)` → `{ datos, tipo, hallazgos, ia, codigos }`
+- `limpiarArchivo(file, nombre, libs, opc)` → `{ blob, tipo, hallazgos, ia, antes, despues, codigos }`
+- `codigos`: lo mismo que `hallazgos` e `ia`, en el mismo orden, como códigos estables que no cambian nunca (`{ hallazgos: [{ codigo: "exif" }, { codigo: "autor", autor: "Ana" }], ia: ["c2pa", "openai"] }`), para mostrarlo en cualquier idioma. Cada error trae `err.codigo` (`danado`, `zip`, `pdf_contrasena`, `pdf_ilegible`, `no_compatible`, `tiff`, `office_viejo`, `heif`). Los textos en español siguen iguales.
 - `verificar(bytes, nombre, libs)` / `verificarArchivo(blob, nombre, libs)` → lista de marcas de IA que quedan (vacía = limpio)
 - `detectar(cabecera)` → tipo de archivo
 - `opc.conservar = true` → solo quita C2PA y lo que nombra una IA, y conserva cámara y copyright

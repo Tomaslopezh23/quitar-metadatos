@@ -18,8 +18,8 @@ self.onmessage = async (e) => {
     if (tipo === 'pdf') libs.PDFLib = necesita('PDFLib');
     const r = await Limpiador.limpiarArchivo(archivo, nombre, libs, opc);
     const quedan = await Limpiador.verificarArchivo(r.blob, nombre, libs);
-    self.postMessage({ id, ok: true, blob: r.blob, tipo: r.tipo, hallazgos: r.hallazgos, ia: r.ia, antes: r.antes, despues: r.despues, quedan });
+    self.postMessage({ id, ok: true, blob: r.blob, tipo: r.tipo, hallazgos: r.hallazgos, ia: r.ia, antes: r.antes, despues: r.despues, quedan, codigos: r.codigos });
   } catch (err) {
-    self.postMessage({ id, ok: false, heif: !!err.heif, mensaje: err.message || 'No se pudo limpiar este archivo' });
+    self.postMessage({ id, ok: false, heif: !!err.heif, mensaje: err.message || 'No se pudo limpiar este archivo', codigo: err.codigo });
   }
 };
